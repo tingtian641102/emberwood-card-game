@@ -1070,5 +1070,394 @@ newRun();
  render();
 })();
 </script>
+<style>
+/* ===== v6: judge-first clarity, coach, feedback, hooks ===== */
+#goalStrip{display:flex;gap:8px;flex-wrap:wrap;margin-top:7px}
+#goalStrip span{font-size:13px;letter-spacing:1.2px;color:#ffeecb;border:1px solid rgba(255,196,120,.45);
+ background:rgba(10,14,12,.62);border-radius:999px;padding:4px 11px}
+#goalStrip b{color:var(--ember)}
+#battleBanner{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;
+ pointer-events:none;opacity:0;background:radial-gradient(700px 320px at 50% 50%,rgba(255,140,60,.22),transparent 70%)}
+#battleBanner.show{animation:bannerIn 1.5s ease both}
+#battleBanner .bb1{font-family:"EmberName",Georgia,serif;letter-spacing:6px;font-size:19px;color:#ffd9a8;text-shadow:0 2px 6px #000}
+#battleBanner .bb2{font-family:"EmberTitle",Georgia,serif;font-size:58px;letter-spacing:5px;color:#ffeecb;
+ text-shadow:0 3px 8px #000,0 0 34px rgba(255,140,60,.65)}
+@keyframes bannerIn{0%{opacity:0;transform:scale(1.06)}18%{opacity:1;transform:scale(1)}78%{opacity:1}100%{opacity:0}}
+.card.coach{outline:3px solid #ffd9a8;outline-offset:2px;animation:coachPulse .8s ease-in-out infinite alternate}
+@keyframes coachPulse{from{filter:brightness(1.05)}to{filter:brightness(1.28)}}
+.coachTag{position:absolute;top:-24px;left:50%;transform:translateX(-50%);z-index:7;white-space:nowrap;
+ background:linear-gradient(180deg,#ffe9c4,#ff9a4d);color:#331b06;font-weight:800;font-size:12px;letter-spacing:1px;
+ padding:3px 10px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,.55)}
+#hand{padding-top:26px}
+.card .kw{display:none}
+.card.free .cost{background:radial-gradient(circle at 35% 32%,#eaffea,#8addcb 55%,#3f8f7d);color:#0c2a22}
+#kindleBox .shortfall{font-weight:800}
+#kindleBox .shortfall.ok{color:#8addcb}#kindleBox .shortfall.no{color:#ff9a86}
+body.shakeit #app{animation:appShake .32s}
+@keyframes appShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}60%{transform:translateX(5px)}}
+#lowHp{position:fixed;inset:0;z-index:3;pointer-events:none;opacity:0;transition:opacity .5s;
+ box-shadow:inset 0 0 120px rgba(200,40,25,.55)}
+body.lowhp #lowHp{opacity:1;animation:lowPulse 1.4s ease-in-out infinite alternate}
+@keyframes lowPulse{from{opacity:.45}to{opacity:1}}
+.burst{position:fixed;z-index:55;pointer-events:none;border-radius:50%;
+ background:radial-gradient(circle,#fff3d6,#ff9a4d 60%,transparent 72%)}
+.grade{font-family:"EmberTitle",Georgia,serif;font-size:74px;line-height:1;color:#ffd9a8;
+ text-shadow:0 3px 8px #000,0 0 36px rgba(255,150,70,.8)}
+.bestLine{color:#d8c9a8;font-style:italic;margin-top:6px;font-size:16px}
+#rewardRow .card .synTag{position:absolute;top:-13px;right:-6px;z-index:7;background:#2c4237;color:#ffeecb;
+ border:1px solid #c99a52;font-size:11.5px;font-weight:800;letter-spacing:1px;padding:3px 9px;border-radius:999px}
+@media (max-width:760px){
+ #controls{padding:8px 2px}
+ .bigbtn{min-height:58px}
+ #battleBanner .bb2{font-size:36px}
+ #goalStrip span{font-size:11.5px;padding:3px 8px}
+}
+@media (prefers-reduced-motion:reduce){.card.coach,body.lowhp #lowHp{animation:none}#battleBanner.show{animation-duration:.01s}}
+</style>
+<div id="lowHp" aria-hidden="true"></div>
+<div id="battleBanner" aria-hidden="true"><div class="bb1"></div><div class="bb2"></div></div>
+<script>
+/* v6: clarity + coach + feedback + replay hook (rules unchanged) */
+(function(){
+ var stats={kindles:0,turns:0,damage:0,cards:0};
+ var goal=document.createElement('div');goal.id='goalStrip';
+ goal.innerHTML='<span>🏆 WIN <b>5 BATTLES</b></span><span>🃏 3 ENERGY · DRAW 5</span><span>🔥 BLOCK IT ALL → <b>KINDLE</b></span>';
+ document.querySelector('header > div').appendChild(goal);
+ document.title='Emberwood — Block It All, Kindle the Next Hand';
+ var KW={attack:'🗡 ATK',block:'🛡 BLK',poison:'☠ PSN'};
+ var banner=document.getElementById('battleBanner'),lastBattle=-1;
+ function showBanner(){
+   banner.querySelector('.bb1').textContent='BATTLE '+(S.battle+1)+' / 5'+(S.battle===4?' · FINAL FOE':'');
+   banner.querySelector('.bb2').textContent=S.enemyName.toUpperCase();
+   banner.classList.remove('show');void banner.offsetWidth;banner.classList.add('show');
+ }
+ var _render=render;
+ render=function(){_render();
+  document.body.classList.toggle('lowhp',S.playerHp>0&&S.playerHp<=10&&S.phase!=='over');
+  if(S.battle!==lastBattle){var first=lastBattle===-1;lastBattle=S.battle;if(!first)showBanner();}
+  var now=S.actions[0],kt=document.getElementById('kindleText');
+  if(now&&now.type==='attack'&&S.phase==='player'&&!S.kindled){
+    var tot=now.dmg*now.hits,need=tot-S.playerBlock;
+    kt.innerHTML+=' <span class="shortfall '+(need<=0?'ok':'no')+'">'+
+      (need<=0?'✓ Fully covered — Kindle locked in!':'You have '+S.playerBlock+' Block — need '+need+' more.')+'</span>';
+  }
+  document.querySelectorAll('#hand .card').forEach(function(el){
+    var def=CARDS[el.dataset.name];
+    if(def.cost===0)el.classList.add('free');
+    var kw=document.createElement('span');kw.className='kw';kw.textContent=KW[def.kind];el.appendChild(kw);
+    el.setAttribute('aria-label',el.dataset.name+', cost '+def.cost+', '+def.kind);
+  });
+  /* first-turn coach: teach the Kindle in one glance */
+  if(S.battle===0&&S.turn===1&&S.phase==='player'){
+    ['Barkfold','Mosswrap'].forEach(function(n){
+      var el=[].find.call(document.querySelectorAll('#hand .card'),function(e){return e.dataset.name===n;});
+      if(el&&!el.querySelector('.coachTag')){el.classList.add('coach');
+        var t=document.createElement('span');t.className='coachTag';t.textContent='PLAY BOTH → 🔥';el.appendChild(t);}
+    });
+    if(S.playerBlock>=8)document.getElementById('hint').textContent='✓ 8 Block — Sap Bite is fully covered. END TURN to Kindle!';
+    else if(S.playerBlock>0)document.getElementById('hint').textContent='Almost — one more Block card reaches 8.';
+  }
+  var sel=S.hand.find(function(c){return c.id===S.selected;});
+  if(sel&&S.phase==='player'){
+    var d=CARDS[sel.name],tmp=document.createElement('div');tmp.innerHTML=d.text(S);
+    document.getElementById('hint').textContent=sel.name+' ('+d.cost+'⚡): '+tmp.textContent+' Click again to play.';
+  }
+ };
+ var _dmg=damageEnemy;
+ damageEnemy=function(a){stats.damage+=a;return _dmg(a);};
+ var _play=playSelected;
+ playSelected=function(){var before=S.hand.length;_play();if(S.hand.length<before||S.phase==='over')stats.cards++;};
+ var _spt=startPlayerTurn;
+ startPlayerTurn=function(w){stats.turns++;if(w)stats.kindles++;_spt(w);
+   if(S.phase==='player')Sound.tone(440,0.12,'sine',0.05,660);};
+ var _hurt=Sound.hurt.bind(Sound);
+ Sound.hurt=function(){_hurt();document.body.classList.remove('shakeit');void document.body.offsetWidth;
+   document.body.classList.add('shakeit');};
+ function burst(n){
+   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+   for(var i=0;i<n;i++){var p=document.createElement('div');p.className='burst';
+     var sz=5+Math.random()*9;p.style.width=p.style.height=sz+'px';
+     p.style.left=(20+Math.random()*60)+'%';p.style.top=(55+Math.random()*25)+'%';
+     document.body.appendChild(p);
+     p.animate([{transform:'translate(0,0)',opacity:1},
+       {transform:'translate('+((Math.random()-0.5)*260)+'px,'+(-(140+Math.random()*260))+'px)',opacity:0}],
+       {duration:1100+Math.random()*900,easing:'cubic-bezier(.2,.7,.3,1)'}).onfinish=(function(el){return function(){el.remove();};})(p);}
+ }
+ var _won=onBattleWon;
+ onBattleWon=function(){burst(S.battle===4?90:36);_won();
+   setTimeout(function(){
+     document.querySelectorAll('#rewardRow .card').forEach(function(el){
+       var d=CARDS[el.dataset.name],tag=d.kind==='poison'?'☠ POISON PLAN':d.kind==='block'?'🛡 KINDLE FUEL':
+         (el.dataset.name==='Tallow Chop'||el.dataset.name==='Lantern Husk')?'🔥 KINDLE PAYOFF':'🗡 DAMAGE';
+       var t=document.createElement('span');t.className='synTag';t.textContent=tag;el.appendChild(t);
+     });
+   },700);};
+ var _fill=fillStats;
+ fillStats=function(){_fill();
+   var sheet=document.querySelector('#endOverlay .sheet');
+   var old=sheet.querySelector('.gradeWrap');if(old)old.remove();
+   var win=S.battlesWon===5;
+   var score=Math.max(0,S.battlesWon*1000+Math.max(0,S.playerHp)*20+stats.kindles*150-stats.turns*5);
+   var grade=!win?(S.battlesWon>=3?'C':'D'):score>=6400?'S':score>=5900?'A':'B';
+   var best=0;try{best=+localStorage.getItem('emberwoodBest')||0;
+     if(score>best){best=score;localStorage.setItem('emberwoodBest',best);}}catch(e){}
+   var w=document.createElement('div');w.className='gradeWrap';
+   w.innerHTML='<div class="grade">'+grade+'</div><div class="bestLine">Score '+score+
+     ' · 🔥 '+stats.kindles+' Kindles · '+stats.cards+' cards played'+
+     (best>score?' · Best '+best:' · ★ New best!')+'</div>';
+   sheet.insertBefore(w,sheet.querySelector('.stats'));
+   document.getElementById('newRunBtn').textContent=win?'▶ RUN IT AGAIN — BEAT YOUR SCORE':'▶ TRY AGAIN — KINDLE EARLY';
+ };
+ var _new=newRun;
+ newRun=function(){stats={kindles:0,turns:0,damage:0,cards:0};lastBattle=-1;_new();showBanner();};
+ document.addEventListener('keydown',function(e){
+   if(e.key==='m'||e.key==='M')document.getElementById('soundBtn').click();
+   if(e.key==='r'||e.key==='R')document.getElementById('rulesBtn').click();
+ });
+ window.EMBERWOOD.stats=function(){return Object.assign({},stats);};
+ render();
+})();
+</script>
+<style>
+/* v6b: boss transitions + win/lose ceremony */
+#intermission{position:fixed;inset:0;z-index:30;display:none;align-items:center;justify-content:center;
+ background:radial-gradient(900px 500px at 50% 20%,rgba(255,140,60,.20),transparent 65%),rgba(6,10,8,.92);padding:18px}
+#intermission.show{display:flex}
+.imSheet{max-width:760px;width:100%;text-align:center;border-radius:16px;padding:30px 34px;
+ border:2px solid var(--brass-lo);background:linear-gradient(180deg,rgba(44,33,20,.97),rgba(14,22,17,.98));
+ box-shadow:0 26px 64px rgba(0,0,0,.8),inset 0 0 0 2px #0c100d,inset 0 0 0 4px rgba(201,154,82,.5);
+ animation:imIn .55s cubic-bezier(.2,.9,.3,1.2) both}
+@keyframes imIn{from{opacity:0;transform:translateY(26px) scale(.97)}to{opacity:1;transform:none}}
+.imKicker{letter-spacing:6px;font-size:14px;color:#ffd9a8;font-family:"EmberName",Georgia,serif}
+.imTitle{font-family:"EmberTitle",Georgia,serif;font-size:46px;letter-spacing:4px;color:#ffeecb;margin:6px 0 2px;
+ text-shadow:0 3px 8px #000,0 0 30px rgba(255,140,60,.55)}
+.imStory{font-style:italic;color:#e2d3ae;font-size:18px;line-height:1.5;max-width:560px;margin:10px auto}
+.imNext{display:flex;gap:18px;align-items:center;justify-content:center;margin:18px 0;
+ border:1px solid rgba(255,196,120,.4);border-radius:14px;padding:14px;background:rgba(0,0,0,.35)}
+.imNext img{width:128px;height:128px;object-fit:cover;border-radius:12px;border:2px solid var(--brass-lo);
+ box-shadow:0 10px 24px rgba(0,0,0,.6)}
+.imNext .nName{font-family:"EmberTitle",Georgia,serif;font-size:30px;color:#ffeecb;text-align:left}
+.imNext .nInfo{text-align:left;color:#d8c9a8;font-size:16px;line-height:1.45}
+.imTrail{display:flex;gap:10px;justify-content:center;margin:14px 0 4px;font-size:22px}
+.imTrail .done{filter:none}.imTrail .todo{opacity:.32;filter:grayscale(1)}
+#foeFelled{position:fixed;inset:0;z-index:19;display:flex;flex-direction:column;align-items:center;justify-content:center;
+ pointer-events:none;opacity:0;background:radial-gradient(800px 400px at 50% 45%,rgba(255,170,80,.30),transparent 70%)}
+#foeFelled.show{animation:bannerIn 1.6s ease both}
+#foeFelled .ff1{font-family:"EmberTitle",Georgia,serif;font-size:64px;letter-spacing:7px;color:#fff3d6;
+ text-shadow:0 4px 10px #000,0 0 44px rgba(255,150,70,.9)}
+#foeFelled .ff2{letter-spacing:5px;color:#ffd9a8;font-size:17px;text-shadow:0 2px 6px #000}
+#endOverlay .sheet{animation:endIn .7s cubic-bezier(.2,.9,.3,1.15) both}
+@keyframes endIn{from{opacity:0;transform:scale(.92) translateY(20px)}to{opacity:1;transform:none}}
+#endOverlay.lost .sheet{animation:endIn .7s ease both;filter:saturate(.55)}
+#endOverlay.lost{background:rgba(20,6,5,.86)}
+.grade{display:inline-block;animation:stamp .5s cubic-bezier(.2,1.6,.4,1) .45s both}
+@keyframes stamp{from{opacity:0;transform:scale(2.4) rotate(-14deg)}to{opacity:1;transform:scale(1) rotate(-6deg)}}
+.winTitle{animation:titleGlow 1.6s ease-in-out infinite alternate}
+@keyframes titleGlow{from{text-shadow:0 0 18px rgba(255,150,70,.5)}to{text-shadow:0 0 44px rgba(255,170,90,.95)}}
+#rewardOverlay .sheet{animation:imIn .5s cubic-bezier(.2,.9,.3,1.2) both}
+#rewardRow .card{transition:transform .18s ease,box-shadow .18s ease}
+#rewardRow .card:hover{transform:translateY(-12px) scale(1.05)}
+#rewardRow .card.selected{transform:translateY(-16px) scale(1.07)}
+@media (max-width:760px){.imTitle{font-size:32px}#foeFelled .ff1{font-size:40px}.imNext img{width:92px;height:92px}}
+@media (prefers-reduced-motion:reduce){.imSheet,#endOverlay .sheet,.grade{animation:none}}
+</style>
+<div id="foeFelled" aria-hidden="true"><div class="ff1">FOE FELLED</div><div class="ff2"></div></div>
+<div id="intermission" role="dialog" aria-label="Between battles"><div class="imSheet">
+ <div class="imKicker" id="imKicker">THE WOOD BREATHES</div>
+ <div class="imTitle" id="imTitle">Onward</div>
+ <p class="imStory" id="imStory"></p>
+ <div class="imTrail" id="imTrail"></div>
+ <div class="imNext"><img id="imImg" alt=""><div><div class="nName" id="imName"></div><div class="nInfo" id="imInfo"></div></div></div>
+ <button class="bigbtn" id="imBtn">ENTER BATTLE ▸</button>
+</div></div>
+<script>
+(function(){
+ var STORY=[
+  'The brambles loosen. Somewhere ahead, wings stir the ash.',
+  'Ash settles on your shoulders. Old horns scrape stone in the dark.',
+  'The ram kneels. The stump beyond it has been waiting a hundred years.',
+  'Coalroot cracks — and the whole wood exhales. One crown remains.'];
+ var ff=document.getElementById('foeFelled');
+ var _won2=onBattleWon;
+ onBattleWon=function(){
+   var name=S.enemyName,final=S.battle===4;
+   ff.querySelector('.ff1').textContent=final?'THE CROWN FALLS':'FOE FELLED';
+   ff.querySelector('.ff2').textContent=name+'  ·  BATTLE '+(S.battle+1)+' / 5 CLEAR';
+   ff.classList.remove('show');void ff.offsetWidth;ff.classList.add('show');
+   Sound.tone(98,0.5,'sine',0.28,49);Sound.noise(0.4,0.22,500);
+   _won2();
+ };
+ var _finish=finishReward,pendingNext=null;
+ finishReward=function(){
+   if(S.rewardDone)return;
+   S.rewardDone=true;
+   if(S.rewardPick)S.deck.push(S.rewardPick);
+   document.getElementById('rewardOverlay').classList.remove('show');
+   S.battle+=1;
+   var def=ENEMIES[S.battle];
+   document.getElementById('imTitle').textContent=S.battle===4?'The Final Foe':'Deeper Into the Wood';
+   document.getElementById('imStory').textContent=STORY[S.battle-1]||'';
+   document.getElementById('imTrail').innerHTML=[0,1,2,3,4].map(function(i){
+     return '<span class="'+(i<S.battle?'done':'todo')+'">'+(i<S.battle?'🔥':i===S.battle?'👁':'🌲')+'</span>';}).join('<span style="opacity:.4">—</span>');
+   document.getElementById('imImg').src=ENEMY_IMG[def.art];
+   document.getElementById('imName').textContent=def.name;
+   document.getElementById('imInfo').innerHTML=def.kind+'<br>❤ '+def.hp+' HP · Battle '+(S.battle+1)+' / 5<br>'+
+     'You: ❤ '+S.playerHp+'/'+S.playerMax+' · Deck '+S.deck.length+' cards'+
+     (S.rewardPick?'<br>✦ Drafted: <b>'+S.rewardPick+'</b>':'');
+   document.getElementById('imBtn').textContent='FACE '+def.name.toUpperCase()+' ▸';
+   document.getElementById('intermission').classList.add('show');
+   Sound.tone(262,0.4,'triangle',0.12);Sound.tone(392,0.5,'triangle',0.12,null,0.14);
+ };
+ document.getElementById('imBtn').addEventListener('click',function(){
+   document.getElementById('intermission').classList.remove('show');
+   Sound.ensure();Sound.kindle();startBattle(false);
+ });
+ var _vic=onVictory,_def=onDefeat;
+ onVictory=function(){document.getElementById('endOverlay').classList.remove('lost');_vic();countUp();};
+ onDefeat=function(){document.getElementById('endOverlay').classList.add('lost');_def();
+   Sound.tone(65,0.9,'sine',0.3,40);countUp();};
+ function countUp(){
+   document.querySelectorAll('#endOverlay .stat .v').forEach(function(el){
+     var m=el.textContent.match(/^(\d+)(\/\d+)?$/);if(!m)return;
+     var target=+m[1],suf=m[2]||'',t0=performance.now();
+     (function step(t){var p=Math.min(1,(t-t0)/800);
+       el.textContent=Math.round(target*p)+suf;
+       if(p<1)requestAnimationFrame(step);})(t0);
+   });
+ }
+})();
+</script>
+<style>
+/* v7: settlement ceremony — boss art, grade medallion, journey trail */
+#endOverlay{background:radial-gradient(1000px 560px at 50% 38%,rgba(255,150,70,.20),transparent 62%),rgba(5,9,7,.88);backdrop-filter:blur(3px)}
+#endOverlay.lost{background:radial-gradient(1000px 560px at 50% 38%,rgba(190,50,35,.20),transparent 62%),rgba(16,5,4,.90)}
+#endOverlay .sheet{max-width:940px;max-height:94vh;overflow-y:auto;padding:26px 38px 28px;isolation:isolate;
+ background:repeating-linear-gradient(93deg,rgba(255,220,170,.035) 0 2px,transparent 2px 7px),
+ radial-gradient(680px 320px at 50% -4%,rgba(255,170,90,.28),transparent 66%),
+ linear-gradient(180deg,rgba(58,40,22,.97),rgba(18,27,21,.98) 58%,rgba(10,16,13,.99));
+ box-shadow:0 34px 90px rgba(0,0,0,.9),0 0 70px rgba(255,140,60,.22),inset 0 0 0 2px #0c100d,inset 0 0 0 4px rgba(201,154,82,.65),inset 0 0 0 7px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,227,186,.4)}
+#endOverlay.lost .sheet{box-shadow:0 34px 90px rgba(0,0,0,.92),0 0 70px rgba(190,50,35,.20),inset 0 0 0 2px #0c100d,inset 0 0 0 4px rgba(150,90,70,.55),inset 0 0 0 7px rgba(0,0,0,.55)}
+.endArt{position:absolute;inset:8px;border-radius:10px;overflow:hidden;z-index:-1;pointer-events:none}
+.endArt img{width:100%;height:100%;object-fit:cover;object-position:50% 28%;opacity:.34;filter:saturate(1.15) contrast(1.05);animation:endArtZoom 9s ease-out both}
+#endOverlay.lost .endArt img{opacity:.26;filter:grayscale(.75) sepia(.35) contrast(1.08) brightness(.75)}
+.endArt::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(20,14,8,.30),rgba(10,16,13,.88) 72%),radial-gradient(560px 260px at 50% 18%,transparent,rgba(0,0,0,.55))}
+@keyframes endArtZoom{from{transform:scale(1.14)}to{transform:scale(1.02)}}
+.endKicker{letter-spacing:7px;font-size:13px;color:#ffd9a8;font-family:"EmberName",Georgia,serif;text-transform:uppercase}
+.endKicker::before,.endKicker::after{content:" ◆ ";color:#c99a52;font-size:10px;vertical-align:2px}
+#endTitle{font-size:64px;line-height:1.02;margin:4px 0 2px;background:linear-gradient(180deg,#fff8e2,#ffd9a8 45%,#ff9a4d 78%,#b85c22);
+ -webkit-background-clip:text;background-clip:text;color:transparent;
+ filter:drop-shadow(0 3px 3px rgba(0,0,0,.85)) drop-shadow(0 0 26px rgba(255,150,70,.45))}
+#endOverlay.lost #endTitle{background:linear-gradient(180deg,#f4e4da,#d99a86 48%,#9c4030 82%,#5e2118);
+ -webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 3px 3px rgba(0,0,0,.9)) drop-shadow(0 0 22px rgba(190,60,40,.35))}
+#endSub{font-size:19px;color:#f0dfba;text-shadow:0 2px 6px #000}
+.gradeWrap{margin:8px 0 2px}
+.grade{display:inline-flex;align-items:center;justify-content:center;width:118px;height:118px;border-radius:50%;
+ font-size:72px;color:#fff3d6;position:relative;
+ background:radial-gradient(circle at 35% 28%,#ffe9c4,#e8a558 42%,#9a5a24 72%,#54320f);
+ border:3px solid #ffe3ba;outline:2px solid #6d4c22;outline-offset:3px;
+ box-shadow:0 16px 36px rgba(0,0,0,.75),0 0 44px rgba(255,160,80,.55),inset 0 2px 3px rgba(255,255,255,.75),inset 0 -14px 24px rgba(80,40,5,.65)}
+.grade::before{content:"";position:absolute;inset:7px;border-radius:50%;border:1.5px dashed rgba(84,50,15,.75)}
+.grade::after{content:"✦ ✦ ✦";position:absolute;bottom:13px;font-size:10px;letter-spacing:3px;color:#6d3d10;text-shadow:none}
+#endOverlay.lost .grade{background:radial-gradient(circle at 35% 28%,#e8d8ce,#b0806e 42%,#6e4034 72%,#331a14);
+ border-color:#d8b8a8;box-shadow:0 16px 36px rgba(0,0,0,.8),0 0 36px rgba(190,70,45,.35),inset 0 2px 3px rgba(255,255,255,.5),inset 0 -14px 24px rgba(30,10,5,.7)}
+.bestLine{font-size:17px;color:#ffe9c4;text-shadow:0 2px 6px #000;margin-top:12px}
+.scoreChips{display:flex;gap:9px;justify-content:center;flex-wrap:wrap;margin:12px 0 2px}
+.scoreChips span{padding:6px 13px;border-radius:999px;font-size:14px;letter-spacing:.4px;color:#f3e2bc;
+ border:1px solid rgba(255,211,150,.55);background:linear-gradient(180deg,rgba(70,50,26,.88),rgba(16,20,16,.88));
+ box-shadow:inset 0 1px 0 rgba(255,227,186,.35),0 5px 14px rgba(0,0,0,.5)}
+.scoreChips b{color:#ffb877}
+.endTrail{display:flex;gap:12px;justify-content:center;align-items:flex-start;margin:16px 0 2px}
+.endTrail .foe{width:86px;text-align:center}
+.endTrail .foe img{width:72px;height:72px;object-fit:cover;border-radius:50%;border:2.5px solid #c99a52;
+ outline:2px solid rgba(0,0,0,.65);outline-offset:1px;box-shadow:0 9px 20px rgba(0,0,0,.65),0 0 18px rgba(255,150,70,.35)}
+.endTrail .foe .fn{font-size:11.5px;letter-spacing:1px;color:#e8d5ae;margin-top:5px;text-transform:uppercase}
+.endTrail .foe .fm{font-size:14px;margin-top:1px}
+.endTrail .foe.todo img{filter:grayscale(1) brightness(.55);border-color:#5a4a34;box-shadow:none}
+.endTrail .foe.todo .fn{color:#8a7a5e}
+.endTrail .foe.fell img{filter:grayscale(.45) brightness(.8) sepia(.4);border-color:#a84a38}
+.endTrail .link{align-self:center;color:#c99a52;opacity:.65;font-size:18px;padding-bottom:34px}
+#endOverlay .stats{margin:16px 0 18px;gap:16px}
+#endOverlay .stat{min-width:168px;padding:14px 24px 12px;
+ background:repeating-linear-gradient(93deg,rgba(255,220,170,.04) 0 2px,transparent 2px 7px),linear-gradient(180deg,rgba(74,54,30,.92),rgba(12,18,14,.92));
+ box-shadow:inset 0 0 0 2px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,227,186,.4),0 12px 26px rgba(0,0,0,.55)}
+#endOverlay .stat .v{font-size:40px;color:#ffd9a8;text-shadow:0 2px 4px #000,0 0 20px rgba(255,160,80,.5)}
+#endOverlay .stat .k{margin-top:2px}
+#newRunBtn{font-size:19px;padding:17px 38px;position:relative;overflow:hidden;animation:endPulse 1.4s ease-in-out infinite alternate}
+#newRunBtn::after{content:"";position:absolute;top:0;bottom:0;width:46%;left:-60%;
+ background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-18deg);animation:btnShine 2.6s ease-in-out infinite}
+@keyframes btnShine{0%,55%{left:-60%}85%,100%{left:125%}}
+.endVerdict{font-style:italic;color:#d8c9a8;font-size:16px;margin:13px auto 0;max-width:600px;text-shadow:0 2px 6px #000}
+@media (max-width:760px){
+ #endOverlay{padding:10px}#endOverlay .sheet{padding:20px 16px 22px}
+ #endTitle{font-size:42px}#endSub{font-size:16px}
+ .grade{width:92px;height:92px;font-size:56px}
+ .endTrail{gap:5px}.endTrail .foe{width:56px}.endTrail .foe img{width:48px;height:48px}
+ .endTrail .foe .fn{font-size:9px}.endTrail .link{padding-bottom:26px;font-size:13px}
+ #endOverlay .stat{min-width:96px;padding:10px 12px}#endOverlay .stat .v{font-size:29px}
+ #newRunBtn{font-size:16px;padding:15px 22px;width:100%}
+}
+@media (prefers-reduced-motion:reduce){.endArt img,#newRunBtn,#newRunBtn::after{animation:none}}
+
+@font-face{font-family:"EmberArt";src:url(data:font/woff2;base64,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) format("woff2");font-weight:400}
+/* v9 art lettering: Almendra Display fantasy woodcut (user pick C) */
+h1,#endTitle,#foeFelled .ff1,#battleBanner .bb2,.imTitle{font-family:"EmberArt","EmberTitle",Georgia,serif!important;font-weight:400!important}
+h1{font-size:58px;letter-spacing:2px;line-height:1.15;padding-top:6px;background:none!important;color:#ffcf92!important;-webkit-text-fill-color:#ffcf92!important;text-shadow:0 2px 0 #5e2a10,0 3px 6px #000,0 0 22px rgba(255,150,70,.65)}
+#endTitle{font-size:100px;letter-spacing:3px;line-height:1}
+#foeFelled .ff1{font-size:92px;letter-spacing:4px}
+#battleBanner .bb2{font-size:82px;letter-spacing:3px}
+.imTitle{font-size:66px;letter-spacing:2px}
+#enemyName,.imNext .nName{font-family:"EmberArt","EmberTitle",Georgia,serif!important;font-weight:400!important;letter-spacing:2px}
+#enemyName{font-size:48px}
+.imNext .nName{font-size:44px}
+.sheet h2{font-family:"EmberArt","EmberTitle",Georgia,serif!important;font-weight:400!important;letter-spacing:3px}
+.grade{font-family:"EmberArt","EmberTitle",Georgia,serif!important}
+.grade{text-shadow:0 2px 6px rgba(0,0,0,.55)}
+#enemyName,.imNext .nName{text-shadow:0 2px 10px #000,0 0 22px rgba(0,0,0,.85)}
+@media(max-width:640px){h1{font-size:42px}#endTitle{font-size:62px}#foeFelled .ff1{font-size:56px}#battleBanner .bb2{font-size:52px}.imTitle{font-size:46px}#enemyName{font-size:36px}}
+</style>
+<script>
+/* v7: settlement decoration (visual only, rules unchanged) */
+(function(){
+ var sheet=document.querySelector('#endOverlay .sheet');
+ var art=document.createElement('div');art.className='endArt';art.innerHTML='<img alt="">';
+ sheet.insertBefore(art,sheet.firstChild);
+ var kicker=document.createElement('div');kicker.className='endKicker';
+ sheet.insertBefore(kicker,document.getElementById('endTitle'));
+ var trail=document.createElement('div');trail.className='endTrail';
+ var chips=document.createElement('div');chips.className='scoreChips';
+ var verdict=document.createElement('p');verdict.className='endVerdict';
+ function decorate(win){
+   var def=ENEMIES[Math.min(S.battle,4)];
+   art.querySelector('img').src=ENEMY_IMG[def.art];
+   kicker.textContent=win?'The Wood Is Yours':'The Wood Keeps Its Crown';
+   var st=(window.EMBERWOOD.stats?window.EMBERWOOD.stats():{kindles:0,turns:0,cards:0});
+   var score=Math.max(0,S.battlesWon*1000+Math.max(0,S.playerHp)*20+st.kindles*150-st.turns*5);
+   chips.innerHTML='<span>⚔ Battles <b>+'+(S.battlesWon*1000)+'</b></span>'+
+     '<span>❤ HP bonus <b>+'+(Math.max(0,S.playerHp)*20)+'</b></span>'+
+     '<span>🔥 Kindles <b>+'+(st.kindles*150)+'</b></span>'+
+     '<span>⏳ Turns <b>−'+(st.turns*5)+'</b></span>'+
+     '<span>★ Score <b>'+score+'</b></span>';
+   trail.innerHTML=ENEMIES.map(function(e,i){
+     var cls=i<S.battlesWon?'done':(i===S.battle&&!win?'fell':'todo');
+     var mark=i<S.battlesWon?'🔥':(i===S.battle&&!win?'✕':'·');
+     return '<div class="foe '+cls+'"><img src="'+ENEMY_IMG[e.art]+'" alt=""><div class="fn">'+e.name+'</div><div class="fm">'+mark+'</div></div>';
+   }).join('<div class="link">—</div>');
+   verdict.textContent=win
+     ?(st.kindles>=5?'A master of the full block — the next hand always came burning.'
+       :st.kindles>=3?'Kindled when it mattered. Chase the S: block it all, more often.'
+       :'Won on grit. Kindle more full blocks and the score climbs fast.')
+     :(S.battlesWon>=3?'So close — the crown was in sight. Kindle early, save HP for Cinderhart.'
+       :S.battlesWon>=1?'The wood teaches by burning. Block the whole hit, draw the extra card.'
+       :'First lesson of Emberwood: leak even 1 HP and there is no Kindle.');
+   var statsEl=sheet.querySelector('.stats');
+   sheet.insertBefore(chips,statsEl);
+   sheet.insertBefore(trail,document.getElementById('newRunBtn'));
+   sheet.appendChild(verdict);
+ }
+ var _v=onVictory,_d=onDefeat;
+ onVictory=function(){_v();decorate(true);};
+ onDefeat=function(){_d();decorate(false);};
+})();
+</script>
 </body>
 </html>
